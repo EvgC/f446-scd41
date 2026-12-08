@@ -30,7 +30,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdbool.h>
-#include "scd41.h"
+#include "scd41_async.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -40,10 +40,7 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-#define POLL_PERIOD_MS          200
-#define MEASUREMENT_PERIOD_MS   5000
-#define MAX_CONSECUTIVE_ERRORS  5
-#define HEARTBEAT_LOOPS         5
+#define HEARTBEAT_MS  1000
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -72,23 +69,9 @@ int _write(int fd, char *ptr, int len)
     return len;
 }
 
-static void sleep_ms(uint32_t period_ms)
+static void print_init_result(const uint16_t serial[3])
 {
-#if WAIT_SLEEP
-    /* Light sleep: the core halts until the next SysTick (1 ms) interrupt. */
-    uint32_t start_tick = HAL_GetTick();
-    while ((HAL_GetTick() - start_tick) < period_ms) {
-        __WFI();
-    }
-#else
-    HAL_Delay(period_ms);
-#endif
-}
-
-static void print_init_result(scd41_status_t status, const uint16_t serial[3])
-{
-    printf("init: %s  serial=%04X%04X%04X\r\n", scd41_status_name(status),
-           serial[0], serial[1], serial[2]);
+    printf("init: OK  serial=%04X%04X%04X\r\n", serial[0], serial[1], serial[2]);
 }
 
 static void print_sample(const scd41_sample_t *sample, uint32_t waited_polls)
@@ -101,17 +84,10 @@ static void print_sample(const scd41_sample_t *sample, uint32_t waited_polls)
            (unsigned long)waited_polls);
 }
 
-static void print_error(scd41_status_t status, uint32_t error_count)
+static void print_error(const scd41_result_t *result)
 {
-    printf("error %s  i2c_err=0x%lX  count=%lu\r\n", scd41_status_name(status),
-           (unsigned long)HAL_I2C_GetError(&hi2c1), (unsigned long)error_count);
-}
-
-static scd41_status_t sensor_recover(uint16_t serial[3])
-{
-    HAL_I2C_DeInit(&hi2c1);
-    MX_I2C1_Init();
-    return scd41_init(serial);
+    printf("error %s  i2c_err=0x%lX  count=%lu\r\n", scd41_status_name(result->status),
+           (unsigned long)result->i2c_error, (unsigned long)result->error_count);
 }
 /* USER CODE END 0 */
 
@@ -146,22 +122,16 @@ int main(void)
   MX_GPIO_Init();
   MX_I2C1_Init();
   MX_USART2_UART_Init();
-  MX_ADC1_Init();
-  MX_SPI2_Init();
-  MX_TIM2_Init();
+  // MX_ADC1_Init();   /* disabled: unused, saves power */
+  // MX_SPI2_Init();   /* disabled: unused, saves power */
+  // MX_TIM2_Init();   /* disabled: unused, saves power */
   MX_TIM6_Init();
-  MX_USART6_UART_Init();
+  // MX_USART6_UART_Init();   /* disabled: unused, saves power */
   /* USER CODE BEGIN 2 */
   HAL_DBGMCU_EnableDBGSleepMode();   /* keep SWD alive while the core sleeps */
 
-  uint16_t serial[3] = {0};
-  scd41_status_t init_status = scd41_init(serial);
-  print_init_result(init_status, serial);
-
-  uint32_t consecutive_errors = 0;
-  uint32_t loop_count = 0;
-  uint32_t not_ready_polls = 0;
-  uint32_t poll_not_before = HAL_GetTick() + MEASUREMENT_PERIOD_MS;
+  scd41_async_start();
+  uint32_t next_heartbeat_tick = HAL_GetTick() + HEARTBEAT_MS;
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -171,37 +141,34 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-    scd41_sample_t sample;
-    bool has_sample = false;
-    scd41_status_t status = SCD41_OK;
+    scd41_result_t result;
+    scd41_async_service(&result);
 
-    if ((int32_t)(HAL_GetTick() - poll_not_before) >= 0) {
-        status = scd41_poll(&sample, &has_sample);
-        if (has_sample) {
-            print_sample(&sample, not_ready_polls);
-            not_ready_polls = 0;
-            poll_not_before = HAL_GetTick() + MEASUREMENT_PERIOD_MS;
-        } else if (status == SCD41_OK) {
-            not_ready_polls++;
-        }
+    switch (result.event) {
+    case SCD41_EVENT_READY:
+        print_init_result(result.serial);
+        break;
+    case SCD41_EVENT_SAMPLE:
+        print_sample(&result.sample, result.waited_polls);
+        break;
+    case SCD41_EVENT_ERROR:
+        print_error(&result);
+        break;
+    case SCD41_EVENT_RECOVERING:
+        print_error(&result);
+        printf("recovering...\r\n");
+        break;
+    default:
+        break;
     }
 
-    if (status != SCD41_OK || init_status != SCD41_OK) {
-        consecutive_errors++;
-        print_error(status, consecutive_errors);
-        if (consecutive_errors >= MAX_CONSECUTIVE_ERRORS) {
-            printf("recovering...\r\n");
-            init_status = sensor_recover(serial);
-            print_init_result(init_status, serial);
-            poll_not_before = HAL_GetTick() + MEASUREMENT_PERIOD_MS;
-            consecutive_errors = 0;
-        }
-    } else {
-        consecutive_errors = 0;
+    if ((int32_t)(HAL_GetTick() - next_heartbeat_tick) >= 0) {
+        HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
+        next_heartbeat_tick += HEARTBEAT_MS;
     }
 
-    if ((++loop_count % HEARTBEAT_LOOPS) == 0) HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
-    sleep_ms(POLL_PERIOD_MS);
+    /* Nothing to do: sleep until the next interrupt (I2C, TIM6 or SysTick). */
+    if (result.event == SCD41_EVENT_NONE) __WFI();
   }
   /* USER CODE END 3 */
 }
