@@ -122,13 +122,13 @@ int main(void)
   MX_GPIO_Init();
   MX_I2C1_Init();
   MX_USART2_UART_Init();
-  // MX_ADC1_Init();   /* disabled: unused, saves power */
-  // MX_SPI2_Init();   /* disabled: unused, saves power */
-  // MX_TIM2_Init();   /* disabled: unused, saves power */
+  MX_ADC1_Init();
+  MX_SPI2_Init();
+  MX_TIM2_Init();
   MX_TIM6_Init();
-  // MX_USART6_UART_Init();   /* disabled: unused, saves power */
+  MX_USART6_UART_Init();
   /* USER CODE BEGIN 2 */
-  HAL_DBGMCU_EnableDBGSleepMode();   /* keep SWD alive while the core sleeps */
+//  HAL_DBGMCU_EnableDBGSleepMode();   /* keep SWD alive while the core sleeps */
 
   scd41_async_start();
   uint32_t next_heartbeat_tick = HAL_GetTick() + HEARTBEAT_MS;
