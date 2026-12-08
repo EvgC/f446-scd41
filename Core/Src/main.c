@@ -129,6 +129,11 @@ int main(void)
   MX_USART6_UART_Init();
   /* USER CODE BEGIN 2 */
 //  HAL_DBGMCU_EnableDBGSleepMode();   /* keep SWD alive while the core sleeps */
+    HAL_ADC_DeInit(&hadc1);// Unused peripherals deinitialised
+    HAL_SPI_DeInit(&hspi2);
+    HAL_TIM_Base_DeInit(&htim2);
+    HAL_UART_DeInit(&huart6);
+
 
   scd41_async_start();
   uint32_t next_heartbeat_tick = HAL_GetTick() + HEARTBEAT_MS;
