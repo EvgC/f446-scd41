@@ -17,7 +17,6 @@
 #define IO_TIMEOUT_MS           50
 #define POLL_PERIOD_MS          200
 #define INIT_RETRY_MS           500      /* pause before an init step is repeated after an error */
-#define MEASUREMENT_PERIOD_MS   5000
 #define MAX_CONSECUTIVE_ERRORS  5
 #define NO_DATA_POLL_LIMIT      50       /* 50 x 200 ms = 10 s without data */
 #define TIMER_TICK_HZ           10000U   /* TIM6 counts in 0.1 ms steps */

@@ -22,6 +22,7 @@ void log_version(void);                          /* firmware version and build t
 void log_reset_cause(void);                      /* why did the MCU (re)start */
 void log_init_result(const uint16_t serial[3]);
 void log_sample(const scd41_sample_t *sample, uint32_t waited_polls);
+void log_warmup(const scd41_sample_t *sample, uint32_t waited_polls, uint32_t left); /* like log_sample, ends with "warmup <samples left>" */
 void log_error(const scd41_result_t *result);     /* only the first error of a streak */
 void log_recovering(const scd41_result_t *result); /* one summary line per LOG_STUCK_EVERY attempts */
 void log_text(const char *text);                 /* one line, "\r\n" added */
@@ -30,6 +31,7 @@ void log_text(const char *text);                 /* one line, "\r\n" added */
 #define log_reset_cause()            ((void)0)
 #define log_init_result(serial)      ((void)(serial))
 #define log_sample(sample, waited)   ((void)(sample), (void)(waited))
+#define log_warmup(sample, waited, left) ((void)(sample), (void)(waited), (void)(left))
 #define log_error(result)            ((void)(result))
 #define log_recovering(result)       ((void)(result))
 #define log_text(text)               ((void)(text))

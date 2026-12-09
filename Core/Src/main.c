@@ -42,6 +42,8 @@
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
 #define HEARTBEAT_MS  1000
+#define WARMUP_MS              60000   /* the first samples after every sensor start are marked as warm-up */
+#define WARMUP_SAMPLES         ((WARMUP_MS + MEASUREMENT_PERIOD_MS - 1U) / MEASUREMENT_PERIOD_MS)  /* rounded up, follows the measurement period */
 #define NO_DATA_RESTART_LIMIT  3   /* sensor restarts without data before a system reset */
 /* USER CODE END PD */
 
@@ -115,6 +117,7 @@ int main(void)
     HAL_UART_DeInit(&huart6);
 
 
+  uint32_t warmup_left = WARMUP_SAMPLES;
   scd41_async_start();
   uint32_t next_heartbeat_tick = HAL_GetTick() + HEARTBEAT_MS;
   /* USER CODE END 2 */
@@ -132,9 +135,15 @@ int main(void)
     switch (result.event) {
     case SCD41_EVENT_READY:
         log_init_result(result.serial);
+        warmup_left = WARMUP_SAMPLES;      /* the sensor (re)started */
         break;
     case SCD41_EVENT_SAMPLE:
-        log_sample(&result.sample, result.waited_polls);
+        if (warmup_left > 0) {
+            warmup_left--;
+            log_warmup(&result.sample, result.waited_polls, warmup_left);
+        } else {
+            log_sample(&result.sample, result.waited_polls);
+        }
         break;
     case SCD41_EVENT_ERROR:
         log_error(&result);

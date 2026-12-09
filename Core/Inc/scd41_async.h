@@ -15,6 +15,10 @@
 
 #include "scd41.h"
 
+/* Time between two measurements as seen by the driver (periodic mode: 5 s).
+ * Other code (for example the warm-up length in main.c) is derived from it. */
+#define MEASUREMENT_PERIOD_MS   5000
+
 typedef enum {
     SCD41_EVENT_NONE = 0,    /* nothing to report, the driver is working or idle */
     SCD41_EVENT_READY,       /* init sequence finished, serial[] is valid */

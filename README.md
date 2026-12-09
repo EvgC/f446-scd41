@@ -20,6 +20,8 @@ result over the ST-LINK virtual COM port.
 - Data-ready polling before each read
 - Conversion to integers (centi-degrees, centi-percent), so `printf` does not need float support
 - Non-blocking driver: every phase is guarded by a timeout (TIM6, 50 ms for TX and RX)
+- Warm-up: after every sensor start the first samples within `WARMUP_MS` (60 s, so 12 samples at the 5 s period; the count follows `MEASUREMENT_PERIOD_MS`) are still printed, with `warmup N` at the end of the line, N counts down to 0
+  (Sensirion recommends discarding the first readings after a power cycle)
 - Firmware version (`Core/Inc/version.h`), printed at boot with the build time and again with the sensor serial
 - Optional UART log (`LOG_ENABLE` in `log.h`); with 0 there is no output, `log.c` is not compiled and USART2 is de-initialised at start (`HAL_UART_DeInit`) to save power
 

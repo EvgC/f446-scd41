@@ -60,16 +60,28 @@ void log_init_result(const uint16_t serial[3])
     printf("init: OK  serial=%04X%04X%04X  fw=%s\r\n", serial[0], serial[1], serial[2], FW_VERSION);
 }
 
-void log_sample(const scd41_sample_t *sample, uint32_t waited_polls)
+static void print_sample_line(const scd41_sample_t *sample)
 {
-    log_streak_end();
     const char *sign = (sample->temperature_centi_c < 0) ? "-" : "";
     long temperature_abs = labs(sample->temperature_centi_c);
 
-    printf("CO2=%u ppm  T=%s%ld.%02ld C  RH=%ld.%02ld %%  waited=%lu\r\n",
+    printf("CO2=%u ppm  T=%s%ld.%02ld C  RH=%ld.%02ld %%",
            sample->co2_ppm, sign, temperature_abs / 100, temperature_abs % 100,
-           sample->humidity_centi_pct / 100, sample->humidity_centi_pct % 100,
-           (unsigned long)waited_polls);
+           sample->humidity_centi_pct / 100, sample->humidity_centi_pct % 100);
+}
+
+void log_sample(const scd41_sample_t *sample, uint32_t waited_polls)
+{
+    log_streak_end();
+    print_sample_line(sample);
+    printf("  waited=%lu\r\n", (unsigned long)waited_polls);
+}
+
+void log_warmup(const scd41_sample_t *sample, uint32_t waited_polls, uint32_t left)
+{
+    log_streak_end();
+    print_sample_line(sample);
+    printf("  waited=%lu  warmup %lu\r\n", (unsigned long)waited_polls, (unsigned long)left);
 }
 
 void log_error(const scd41_result_t *result)
