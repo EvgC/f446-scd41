@@ -37,7 +37,7 @@ const char *scd41_status_name(scd41_status_t status)
     }
 }
 
-static uint8_t scd41_crc(const uint8_t *data, int length)
+uint8_t scd41_crc(const uint8_t *data, int length)
 {
     uint8_t crc = 0xFF;
     for (int i = 0; i < length; i++) {

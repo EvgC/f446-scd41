@@ -20,7 +20,7 @@
 
 /* Waiting mode, used by the driver and by main.c.
  * 1 = light sleep (__WFI until the next SysTick), 0 = polling (HAL_Delay). */
-#define WAIT_SLEEP  0  // 0
+#define WAIT_SLEEP  1  // 0
 
 typedef enum {
     SCD41_OK          =  0,
@@ -37,6 +37,7 @@ typedef struct {
 } scd41_sample_t;
 
 const char    *scd41_status_name(scd41_status_t status);
+uint8_t        scd41_crc(const uint8_t *data, int length);
 scd41_status_t scd41_stop(void);
 scd41_status_t scd41_start(void);
 scd41_status_t scd41_read_serial(uint16_t serial[3]);
