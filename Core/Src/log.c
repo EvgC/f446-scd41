@@ -10,6 +10,7 @@
 
 #include "main.h"
 #include "usart.h"
+#include "version.h"
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -34,6 +35,11 @@ int _write(int fd, char *ptr, int len)
     return len;
 }
 
+void log_version(void)
+{
+    printf("fw %s  built %s %s\r\n", FW_VERSION, __DATE__, __TIME__);
+}
+
 void log_reset_cause(void)
 {
     uint32_t reset_flags = RCC->CSR;
@@ -51,7 +57,7 @@ void log_reset_cause(void)
 void log_init_result(const uint16_t serial[3])
 {
     log_streak_end();
-    printf("init: OK  serial=%04X%04X%04X\r\n", serial[0], serial[1], serial[2]);
+    printf("init: OK  serial=%04X%04X%04X  fw=%s\r\n", serial[0], serial[1], serial[2], FW_VERSION);
 }
 
 void log_sample(const scd41_sample_t *sample, uint32_t waited_polls)

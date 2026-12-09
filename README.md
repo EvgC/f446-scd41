@@ -20,6 +20,7 @@ result over the ST-LINK virtual COM port.
 - Data-ready polling before each read
 - Conversion to integers (centi-degrees, centi-percent), so `printf` does not need float support
 - Non-blocking driver: every phase is guarded by a timeout (TIM6, 50 ms for TX and RX)
+- Firmware version (`Core/Inc/version.h`), printed at boot with the build time and again with the sensor serial
 - Optional UART log (`LOG_ENABLE` in `log.h`); with 0 there is no output, `log.c` is not compiled and USART2 is de-initialised at start (`HAL_UART_DeInit`) to save power
 
 ## Failure handling
@@ -70,8 +71,9 @@ System) and build the Debug configuration.
 ## Example output
 
 ```
+fw 1.1.0  built Dec  9 2026 23:55:01
 reset: POR PIN
-init: OK  serial=<12 hex digits>
+init: OK  serial=<12 hex digits>  fw=1.1.0
 CO2=541 ppm  T=19.21 C  RH=55.49 %  waited=0
 ```
 

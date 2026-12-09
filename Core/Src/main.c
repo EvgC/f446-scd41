@@ -103,6 +103,7 @@ int main(void)
   MX_TIM6_Init();
   MX_USART6_UART_Init();
   /* USER CODE BEGIN 2 */
+  log_version();
   log_reset_cause();
 #if !LOG_ENABLE
   HAL_UART_DeInit(&huart2);          /* no log: the UART is not needed, saves power */
