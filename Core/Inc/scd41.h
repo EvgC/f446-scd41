@@ -27,7 +27,8 @@ typedef enum {
     SCD41_ERR_BUS     = -1,
     SCD41_ERR_CRC     = -2,
     SCD41_ERR_PARAM   = -3,
-    SCD41_ERR_INVALID = -4
+    SCD41_ERR_INVALID = -4,
+    SCD41_ERR_NO_DATA = -5    /* periodic mode never became ready */
 } scd41_status_t;
 
 typedef struct {

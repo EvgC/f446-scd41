@@ -16,17 +16,21 @@
 
 #define IO_TIMEOUT_MS           50
 #define POLL_PERIOD_MS          200
+#define INIT_RETRY_MS           500      /* pause before an init step is repeated after an error */
 #define MEASUREMENT_PERIOD_MS   5000
 #define MAX_CONSECUTIVE_ERRORS  5
+#define NO_DATA_POLL_LIMIT      50       /* 50 x 200 ms = 10 s without data */
 #define TIMER_TICK_HZ           10000U   /* TIM6 counts in 0.1 ms steps */
 
 #define CMD_STOP            0x3F86
 #define CMD_START           0x21B1
+#define CMD_REINIT          0x3646
 #define CMD_READ_SERIAL     0x3682
 #define CMD_DATA_READY      0xE4B8
 #define CMD_READ_MEASURE    0xEC05
 
 #define EXEC_STOP_MS        600
+#define EXEC_REINIT_MS      40       /* datasheet: 30 ms */
 #define EXEC_SHORT_MS       2        /* datasheet: 1 ms, one tick of margin */
 
 /* ---- Transaction layer: one write, optional delay, optional read -------- */
@@ -195,9 +199,11 @@ static bool txn_finished(scd41_status_t *status, uint16_t words[3])
 
 typedef enum {
     STEP_STOP,
+    STEP_REINIT,
     STEP_SERIAL,
     STEP_START,
     STEP_IDLE,         /* waiting for next_poll_tick */
+    STEP_RETRY_WAIT,   /* pause after an init error, then back to STEP_STOP */
     STEP_DATA_READY,
     STEP_READ
 } step_t;
@@ -206,6 +212,7 @@ static step_t   step = STEP_STOP;
 static bool     step_busy;
 static uint32_t next_poll_tick;
 static uint32_t not_ready_polls;
+static uint32_t no_data_restarts;
 static uint32_t consecutive_errors;
 static uint16_t serial_words[3];
 
@@ -223,6 +230,7 @@ static void issue_step(void)
 {
     switch (step) {
     case STEP_STOP:       txn_start(CMD_STOP,         0, EXEC_STOP_MS);  break;
+    case STEP_REINIT:     txn_start(CMD_REINIT,       0, EXEC_REINIT_MS); break;
     case STEP_SERIAL:     txn_start(CMD_READ_SERIAL,  3, EXEC_SHORT_MS); break;
     case STEP_START:      txn_start(CMD_START,        0, 0);             break;
     case STEP_DATA_READY: txn_start(CMD_DATA_READY,   1, EXEC_SHORT_MS); break;
@@ -239,14 +247,17 @@ static void report_error(scd41_result_t *result, scd41_status_t status)
     result->error_count = consecutive_errors;
     result->i2c_error   = txn_i2c_error;
 
-    bool init_step = (step == STEP_STOP || step == STEP_SERIAL || step == STEP_START);
+    bool init_step = (step == STEP_STOP || step == STEP_REINIT ||
+                      step == STEP_SERIAL || step == STEP_START);
 
     if (consecutive_errors >= MAX_CONSECUTIVE_ERRORS) {
         result->event = SCD41_EVENT_RECOVERING;
         consecutive_errors = 0;
-        step = STEP_STOP;
+        step = STEP_RETRY_WAIT;
+        next_poll_tick = HAL_GetTick() + INIT_RETRY_MS;
     } else if (init_step) {
-        step = STEP_STOP;
+        step = STEP_RETRY_WAIT;
+        next_poll_tick = HAL_GetTick() + INIT_RETRY_MS;
     } else {
         step = STEP_IDLE;
         next_poll_tick = HAL_GetTick() + POLL_PERIOD_MS;
@@ -261,6 +272,12 @@ void scd41_async_service(scd41_result_t *result)
     if (step == STEP_IDLE) {
         if ((int32_t)(HAL_GetTick() - next_poll_tick) < 0) return;
         step = STEP_DATA_READY;
+        step_busy = false;
+    }
+
+    if (step == STEP_RETRY_WAIT) {
+        if ((int32_t)(HAL_GetTick() - next_poll_tick) < 0) return;
+        step = STEP_STOP;
         step_busy = false;
     }
 
@@ -282,6 +299,10 @@ void scd41_async_service(scd41_result_t *result)
 
     switch (step) {
     case STEP_STOP:
+        step = STEP_REINIT;
+        break;
+
+    case STEP_REINIT:
         step = STEP_SERIAL;
         break;
 
@@ -304,8 +325,22 @@ void scd41_async_service(scd41_result_t *result)
             step = STEP_READ;
         } else {
             not_ready_polls++;
-            step = STEP_IDLE;
-            next_poll_tick = HAL_GetTick() + POLL_PERIOD_MS;
+            if (not_ready_polls >= NO_DATA_POLL_LIMIT) {
+                /* 10 s without a sample: hard restart of the sensor sequence
+                   (stop, reinit, serial, start) and of the I2C peripheral. */
+                not_ready_polls = 0;
+                no_data_restarts++;
+                HAL_I2C_DeInit(&hi2c1);
+                MX_I2C1_Init();
+                result->event       = SCD41_EVENT_RECOVERING;
+                result->status      = SCD41_ERR_NO_DATA;
+                result->error_count = no_data_restarts;
+                result->i2c_error   = 0;
+                step = STEP_STOP;
+            } else {
+                step = STEP_IDLE;
+                next_poll_tick = HAL_GetTick() + POLL_PERIOD_MS;
+            }
         }
         break;
 
@@ -318,6 +353,7 @@ void scd41_async_service(scd41_result_t *result)
         result->event = SCD41_EVENT_SAMPLE;
         result->waited_polls = not_ready_polls;
         not_ready_polls = 0;
+        no_data_restarts = 0;
         consecutive_errors = 0;
         step = STEP_IDLE;
         next_poll_tick = HAL_GetTick() + MEASUREMENT_PERIOD_MS;
