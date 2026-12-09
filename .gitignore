@@ -22,3 +22,4 @@ Release/
 Thumbs.db
 .DS_Store
 Backup/
+*.patch
