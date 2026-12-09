@@ -33,6 +33,7 @@ const char *scd41_status_name(scd41_status_t status)
     case SCD41_ERR_BUS:     return "BUS";
     case SCD41_ERR_CRC:     return "CRC";
     case SCD41_ERR_INVALID: return "INVALID";
+    case SCD41_ERR_NO_DATA: return "NODATA";
     default:                return "PARAM";
     }
 }

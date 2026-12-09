@@ -31,6 +31,7 @@
 #include <stdlib.h>
 #include <stdbool.h>
 #include "scd41_async.h"
+#include "log.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -41,6 +42,9 @@
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
 #define HEARTBEAT_MS  1000
+#define WARMUP_MS              60000   /* the first samples after every sensor start are marked as warm-up */
+#define WARMUP_SAMPLES         ((WARMUP_MS + MEASUREMENT_PERIOD_MS - 1U) / MEASUREMENT_PERIOD_MS)  /* rounded up, follows the measurement period */
+#define NO_DATA_RESTART_LIMIT  3   /* sensor restarts without data before a system reset */
 /* USER CODE END PD */
 
 /* Private macro -------------------------------------------------------------*/
@@ -62,33 +66,6 @@ void SystemClock_Config(void);
 
 /* Private user code ---------------------------------------------------------*/
 /* USER CODE BEGIN 0 */
-int _write(int fd, char *ptr, int len)
-{
-    (void)fd;
-    HAL_UART_Transmit(&huart2, (uint8_t *)ptr, (uint16_t)len, 100);
-    return len;
-}
-
-static void print_init_result(const uint16_t serial[3])
-{
-    printf("init: OK  serial=%04X%04X%04X\r\n", serial[0], serial[1], serial[2]);
-}
-
-static void print_sample(const scd41_sample_t *sample, uint32_t waited_polls)
-{
-    const char *sign = (sample->temperature_centi_c < 0) ? "-" : "";
-    long temperature_abs = labs(sample->temperature_centi_c);
-    printf("CO2=%u ppm  T=%s%ld.%02ld C  RH=%ld.%02ld %%  waited=%lu\r\n",
-           sample->co2_ppm, sign, temperature_abs / 100, temperature_abs % 100,
-           sample->humidity_centi_pct / 100, sample->humidity_centi_pct % 100,
-           (unsigned long)waited_polls);
-}
-
-static void print_error(const scd41_result_t *result)
-{
-    printf("error %s  i2c_err=0x%lX  count=%lu\r\n", scd41_status_name(result->status),
-           (unsigned long)result->i2c_error, (unsigned long)result->error_count);
-}
 /* USER CODE END 0 */
 
 /**
@@ -128,6 +105,11 @@ int main(void)
   MX_TIM6_Init();
   MX_USART6_UART_Init();
   /* USER CODE BEGIN 2 */
+  log_version();
+  log_reset_cause();
+#if !LOG_ENABLE
+  HAL_UART_DeInit(&huart2);          /* no log: the UART is not needed, saves power */
+#endif
 //  HAL_DBGMCU_EnableDBGSleepMode();   /* keep SWD alive while the core sleeps */
     HAL_ADC_DeInit(&hadc1);// Unused peripherals deinitialised
     HAL_SPI_DeInit(&hspi2);
@@ -135,6 +117,7 @@ int main(void)
     HAL_UART_DeInit(&huart6);
 
 
+  uint32_t warmup_left = WARMUP_SAMPLES;
   scd41_async_start();
   uint32_t next_heartbeat_tick = HAL_GetTick() + HEARTBEAT_MS;
   /* USER CODE END 2 */
@@ -151,17 +134,26 @@ int main(void)
 
     switch (result.event) {
     case SCD41_EVENT_READY:
-        print_init_result(result.serial);
+        log_init_result(result.serial);
+        warmup_left = WARMUP_SAMPLES;      /* the sensor (re)started */
         break;
     case SCD41_EVENT_SAMPLE:
-        print_sample(&result.sample, result.waited_polls);
+        if (warmup_left > 0) {
+            warmup_left--;
+            log_warmup(&result.sample, result.waited_polls, warmup_left);
+        } else {
+            log_sample(&result.sample, result.waited_polls);
+        }
         break;
     case SCD41_EVENT_ERROR:
-        print_error(&result);
+        log_error(&result);
         break;
     case SCD41_EVENT_RECOVERING:
-        print_error(&result);
-        printf("recovering...\r\n");
+        log_recovering(&result);
+        if (result.status == SCD41_ERR_NO_DATA && result.error_count >= NO_DATA_RESTART_LIMIT) {
+            log_text("no data after repeated restarts, system reset");
+            NVIC_SystemReset();
+        }
         break;
     default:
         break;
