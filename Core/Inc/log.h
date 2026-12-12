@@ -3,6 +3,12 @@
   * @file    log.h
   * @brief   Optional UART log. One switch turns all output on or off.
   ******************************************************************************
+  * @attention
+  *
+  * Copyright (c) 2026 Evgeny Chasovnikov.
+  * SPDX-License-Identifier: MIT
+  *
+  ******************************************************************************
   */
 #ifndef LOG_H
 #define LOG_H
