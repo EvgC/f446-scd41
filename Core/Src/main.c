@@ -32,6 +32,7 @@
 #include <stdbool.h>
 #include "scd41_async.h"
 #include "log.h"
+#include "status_led.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -41,7 +42,6 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
-#define HEARTBEAT_MS  1000
 #define WARMUP_MS              60000   /* the first samples after every sensor start are marked as warm-up */
 #define WARMUP_SAMPLES         ((WARMUP_MS + MEASUREMENT_PERIOD_MS - 1U) / MEASUREMENT_PERIOD_MS)  /* rounded up, follows the measurement period */
 #define NO_DATA_RESTART_LIMIT  3   /* sensor restarts without data before a system reset */
@@ -119,7 +119,6 @@ int main(void)
 
   uint32_t warmup_left = WARMUP_SAMPLES;
   scd41_async_start();
-  uint32_t next_heartbeat_tick = HAL_GetTick() + HEARTBEAT_MS;
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -138,6 +137,7 @@ int main(void)
         warmup_left = WARMUP_SAMPLES;      /* the sensor (re)started */
         break;
     case SCD41_EVENT_SAMPLE:
+        status_led_sample(result.sample.co2_ppm);
         if (warmup_left > 0) {
             warmup_left--;
             log_warmup(&result.sample, result.waited_polls, warmup_left);
@@ -146,9 +146,11 @@ int main(void)
         }
         break;
     case SCD41_EVENT_ERROR:
+        status_led_error();
         log_error(&result);
         break;
     case SCD41_EVENT_RECOVERING:
+        status_led_recovering();
         log_recovering(&result);
         if (result.status == SCD41_ERR_NO_DATA && result.error_count >= NO_DATA_RESTART_LIMIT) {
             log_text("no data after repeated restarts, system reset");
@@ -159,10 +161,7 @@ int main(void)
         break;
     }
 
-    if ((int32_t)(HAL_GetTick() - next_heartbeat_tick) >= 0) {
-        HAL_GPIO_TogglePin(LD2_GPIO_Port, LD2_Pin);
-        next_heartbeat_tick += HEARTBEAT_MS;
-    }
+    status_led_service();
 
     /* Nothing to do: sleep until the next interrupt (I2C, TIM6 or SysTick). */
     if (result.event == SCD41_EVENT_NONE) __WFI();

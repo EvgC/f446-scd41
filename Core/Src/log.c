@@ -3,6 +3,12 @@
   * @file    log.c
   * @brief   UART log output (compiled only when LOG_ENABLE is 1)
   ******************************************************************************
+  * @attention
+  *
+  * Copyright (c) 2026 Evgeny Chasovnikov.
+  * SPDX-License-Identifier: MIT
+  *
+  ******************************************************************************
   */
 #include "log.h"
 
