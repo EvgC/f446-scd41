@@ -33,12 +33,69 @@ static void log_streak_end(void)
     recover_attempts = 0;
 }
 
-/* printf() goes to USART2 */
+/* printf() goes to USART2 through a ring buffer emptied by DMA, so the caller never waits for the UART */
+#define LOG_BUFFER_SIZE  512U
+#define LOG_FLUSH_MS     100U
+
+static uint8_t log_buffer[LOG_BUFFER_SIZE];
+static volatile uint16_t log_head;      /* next free byte, written by _write() */
+static volatile uint16_t log_tail;      /* first byte not sent yet, moved by the interrupt */
+static volatile uint16_t log_sending;   /* length of the running DMA transfer, 0 = idle */
+
+/* call with interrupts disabled, or from the UART interrupt */
+static void log_dma_start(void)
+{
+    if (log_sending != 0U || log_head == log_tail) {
+        return;
+    }
+    uint16_t head = log_head;
+    uint16_t length = (head > log_tail) ? (uint16_t)(head - log_tail) : (uint16_t)(LOG_BUFFER_SIZE - log_tail);
+
+    if (HAL_UART_Transmit_DMA(&huart2, &log_buffer[log_tail], length) == HAL_OK) {
+        log_sending = length;
+    }
+}
+
 int _write(int fd, char *ptr, int len)
 {
     (void)fd;
-    HAL_UART_Transmit(&huart2, (uint8_t *)ptr, (uint16_t)len, 100);
+    for (int i = 0; i < len; i++) {
+        uint16_t next = (uint16_t)((log_head + 1U) % LOG_BUFFER_SIZE);
+
+        if (next == log_tail) {
+            break;                      /* buffer full: drop the rest, do not block */
+        }
+        log_buffer[log_head] = (uint8_t)ptr[i];
+        log_head = next;
+    }
+    __disable_irq();
+    log_dma_start();
+    __enable_irq();
     return len;
+}
+
+void HAL_UART_TxCpltCallback(UART_HandleTypeDef *huart)
+{
+    if (huart->Instance == USART2) {
+        log_tail = (uint16_t)((log_tail + log_sending) % LOG_BUFFER_SIZE);
+        log_sending = 0U;
+        log_dma_start();
+    }
+}
+
+void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
+{
+    if (huart->Instance == USART2 && huart->gState == HAL_UART_STATE_READY) {
+        HAL_UART_TxCpltCallback(huart); /* skip the failed piece and go on */
+    }
+}
+
+void log_flush(void)
+{
+    uint32_t start = HAL_GetTick();
+
+    while (log_head != log_tail && (HAL_GetTick() - start) < LOG_FLUSH_MS) {
+    }
 }
 
 void log_version(void)

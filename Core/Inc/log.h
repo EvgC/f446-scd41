@@ -32,6 +32,7 @@ void log_warmup(const scd41_sample_t *sample, uint32_t waited_polls, uint32_t le
 void log_error(const scd41_result_t *result);     /* only the first error of a streak */
 void log_recovering(const scd41_result_t *result); /* one summary line per LOG_STUCK_EVERY attempts */
 void log_text(const char *text);                 /* one line, "\r\n" added */
+void log_flush(void);                            /* wait until the buffer is sent (before a reset) */
 #else
 #define log_version()                ((void)0)
 #define log_reset_cause()            ((void)0)
@@ -41,6 +42,7 @@ void log_text(const char *text);                 /* one line, "\r\n" added */
 #define log_error(result)            ((void)(result))
 #define log_recovering(result)       ((void)(result))
 #define log_text(text)               ((void)(text))
+#define log_flush()                  ((void)0)
 #endif
 
 #endif /* LOG_H */
