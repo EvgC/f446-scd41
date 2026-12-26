@@ -90,6 +90,11 @@ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
     }
 }
 
+int log_busy(void)
+{
+    return log_head != log_tail;
+}
+
 void log_flush(void)
 {
     uint32_t start = HAL_GetTick();

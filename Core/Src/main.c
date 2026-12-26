@@ -34,6 +34,7 @@
 #include "log.h"
 #include "status_led.h"
 #include "radio.h"
+#include "datalog.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -43,6 +44,8 @@
 
 /* Private define ------------------------------------------------------------*/
 /* USER CODE BEGIN PD */
+#define CO2_ENABLE             0       /* 0 = SCD41 is not started or polled */
+#define RADIO_ENABLE           1       /* 0 = radio chip is held in shutdown */
 #define WARMUP_MS              60000   /* the first samples after every sensor start are marked as warm-up */
 #define WARMUP_SAMPLES         ((WARMUP_MS + MEASUREMENT_PERIOD_MS - 1U) / MEASUREMENT_PERIOD_MS)  /* rounded up, follows the measurement period */
 #define NO_DATA_RESTART_LIMIT  3   /* sensor restarts without data before a system reset */
@@ -110,11 +113,22 @@ int main(void)
   HAL_UART_DeInit(&huart2);          /* no log: the UART is not needed, saves power */
 #endif
 //  HAL_DBGMCU_EnableDBGSleepMode();   /* keep SWD alive while the core sleeps */
-    radio_probe();
+    datalog_init();
+#if RADIO_ENABLE
+  radio_start();
+#else
+  HAL_GPIO_WritePin(Radio_SDN_GPIO_Port, Radio_SDN_Pin, GPIO_PIN_SET);
+  log_text("radio: disabled");
+#endif
 
 
   uint32_t warmup_left = WARMUP_SAMPLES;
+#if CO2_ENABLE
   scd41_async_start();
+#else
+  (void)warmup_left;
+  log_text("co2: disabled");
+#endif
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -125,7 +139,11 @@ int main(void)
 
     /* USER CODE BEGIN 3 */
     scd41_result_t result;
+#if CO2_ENABLE
     scd41_async_service(&result);
+#else
+    result.event = SCD41_EVENT_NONE;
+#endif
 
     switch (result.event) {
     case SCD41_EVENT_READY:
@@ -159,8 +177,12 @@ int main(void)
     }
 
     status_led_service();
+#if RADIO_ENABLE
+    radio_service();
+#endif
+    datalog_service();
 
-    /* Nothing to do: sleep until the next interrupt (I2C, TIM6 or SysTick). */
+    /* Nothing to do: sleep until the next interrupt (I2C, TIM6, radio or SysTick). */
     if (result.event == SCD41_EVENT_NONE) __WFI();
   }
   /* USER CODE END 3 */

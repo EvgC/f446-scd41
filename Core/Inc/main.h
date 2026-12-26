@@ -69,6 +69,7 @@ void Error_Handler(void);
 #define Sensor_SPI2_CS_GPIO_Port GPIOB
 #define Radio_IRQ_Pin GPIO_PIN_7
 #define Radio_IRQ_GPIO_Port GPIOC
+#define Radio_IRQ_EXTI_IRQn EXTI9_5_IRQn
 #define Radio_SDN_Pin GPIO_PIN_9
 #define Radio_SDN_GPIO_Port GPIOA
 #define TMS_Pin GPIO_PIN_13

@@ -33,6 +33,7 @@ void log_error(const scd41_result_t *result);     /* only the first error of a s
 void log_recovering(const scd41_result_t *result); /* one summary line per LOG_STUCK_EVERY attempts */
 void log_text(const char *text);                 /* one line, "\r\n" added */
 void log_flush(void);                            /* wait until the buffer is sent (before a reset) */
+int log_busy(void);                              /* 1 = still sending */
 #else
 #define log_version()                ((void)0)
 #define log_reset_cause()            ((void)0)
@@ -43,6 +44,7 @@ void log_flush(void);                            /* wait until the buffer is sen
 #define log_recovering(result)       ((void)(result))
 #define log_text(text)               ((void)(text))
 #define log_flush()                  ((void)0)
+#define log_busy()                   0
 #endif
 
 #endif /* LOG_H */
