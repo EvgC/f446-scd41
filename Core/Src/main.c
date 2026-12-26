@@ -18,7 +18,6 @@
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
-#include "adc.h"
 #include "dma.h"
 #include "i2c.h"
 #include "spi.h"
@@ -34,6 +33,7 @@
 #include "scd41_async.h"
 #include "log.h"
 #include "status_led.h"
+#include "radio.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -101,11 +101,8 @@ int main(void)
   MX_DMA_Init();
   MX_I2C1_Init();
   MX_USART2_UART_Init();
-  MX_ADC1_Init();
-  MX_SPI2_Init();
-  MX_TIM2_Init();
   MX_TIM6_Init();
-  MX_USART6_UART_Init();
+  MX_SPI3_Init();
   /* USER CODE BEGIN 2 */
   log_version();
   log_reset_cause();
@@ -113,10 +110,7 @@ int main(void)
   HAL_UART_DeInit(&huart2);          /* no log: the UART is not needed, saves power */
 #endif
 //  HAL_DBGMCU_EnableDBGSleepMode();   /* keep SWD alive while the core sleeps */
-    HAL_ADC_DeInit(&hadc1);// Unused peripherals deinitialised
-    HAL_SPI_DeInit(&hspi2);
-    HAL_TIM_Base_DeInit(&htim2);
-    HAL_UART_DeInit(&huart6);
+    radio_probe();
 
 
   uint32_t warmup_left = WARMUP_SAMPLES;

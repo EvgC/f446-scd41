@@ -3,6 +3,9 @@
 Small I2C driver for the Sensirion SCD41 CO2 sensor, running on a
 NUCLEO-F446RE (STM32F446RE, Cortex-M4) with STM32CubeIDE and the HAL.
 
+Result: the non-blocking driver brings the MCU current from about 17.5 mA (busy-wait blocking driver) to about 8.0 mA,
+with the CPU busy about 0.12 % of the time (see Measured current and CPU time below).
+
 There are two drivers:
 
 - `Core/Src/scd41.c`, `Core/Inc/scd41.h`: blocking driver (simple, uses `HAL_Delay`).
