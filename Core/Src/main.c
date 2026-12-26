@@ -46,6 +46,9 @@
 /* USER CODE BEGIN PD */
 #define CO2_ENABLE             0       /* 0 = SCD41 is not started or polled */
 #define RADIO_ENABLE           1       /* 0 = radio chip is held in shutdown */
+#define RX_BLINK_OWN_MS        100U    /* LD2 after a packet of your own device, when the CO2 sensor is off */
+#define RX_BLINK_OTHER_MS      25U     /* a decoded packet of another device; damaged: no blink */
+#define RX_LOST_MS             60000U  /* LD2 stays on after this long without a packet */
 #define WARMUP_MS              60000   /* the first samples after every sensor start are marked as warm-up */
 #define WARMUP_SAMPLES         ((WARMUP_MS + MEASUREMENT_PERIOD_MS - 1U) / MEASUREMENT_PERIOD_MS)  /* rounded up, follows the measurement period */
 #define NO_DATA_RESTART_LIMIT  3   /* sensor restarts without data before a system reset */
@@ -176,9 +179,22 @@ int main(void)
         break;
     }
 
+#if CO2_ENABLE
     status_led_service();
+#endif
 #if RADIO_ENABLE
     radio_service();
+#endif
+#if RADIO_ENABLE && !CO2_ENABLE
+    {
+        uint32_t silence = radio_silence_ms();
+        radio_packet_t kind = radio_last_kind();
+        uint32_t blink = (kind == RADIO_PACKET_OWN) ? RX_BLINK_OWN_MS
+                       : (kind == RADIO_PACKET_OTHER) ? RX_BLINK_OTHER_MS : 0U;
+        bool led_on = silence >= RX_LOST_MS || silence < blink;      /* BAD gives blink = 0 */
+
+        HAL_GPIO_WritePin(LD2_GPIO_Port, LD2_Pin, led_on ? GPIO_PIN_SET : GPIO_PIN_RESET);
+    }
 #endif
     datalog_service();
 

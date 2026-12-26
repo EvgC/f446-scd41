@@ -32,4 +32,24 @@ void radio_start(void);
 /* Call from the main loop: reads and prints a received packet. */
 void radio_service(void);
 
+/* Print the counters of starts, failures and packets since the reset. */
+void radio_print_stats(void);
+
+/* Received packets since the start, and time since the last one (since the start if none). */
+uint32_t radio_packet_count(void);
+uint32_t radio_silence_ms(void);
+
+/* The packet handler tells what the packet was; a damaged one needs no call. */
+typedef enum {
+    RADIO_PACKET_BAD,
+    RADIO_PACKET_OTHER,
+    RADIO_PACKET_OWN
+} radio_packet_t;
+
+void radio_mark(radio_packet_t kind);
+radio_packet_t radio_last_kind(void);
+
+/* Signal level of the packet being handled, latched by the chip at the sync word. */
+int radio_packet_rssi_dbm(void);
+
 #endif /* RADIO_H */

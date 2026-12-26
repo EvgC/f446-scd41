@@ -31,6 +31,9 @@
 #define RADIO_CMD_POWER_UP       0x02U
 #define RADIO_CMD_SET_PROPERTY   0x11U
 #define RADIO_CMD_FIFO_INFO      0x15U
+#define RADIO_CMD_GET_MODEM_STATUS 0x22U
+#define RADIO_CMD_DEVICE_STATE   0x33U
+#define RADIO_CMD_GET_CHIP_STATUS 0x23U
 #define RADIO_CMD_GET_INT_STATUS 0x20U
 #define RADIO_CMD_START_RX       0x32U
 #define RADIO_CMD_READ_BUFFER    0x44U
@@ -42,12 +45,39 @@
 #define RADIO_PART_INFO_LENGTH   8U
 #define RADIO_EXPECTED_PART      0x4463U
 #define RADIO_INT_STATUS_LENGTH  8U
+#define RADIO_START_ATTEMPTS     3U
+#define RADIO_STATE_RX_TUNE      6U
+#define RADIO_STATE_RX           8U
+#define RADIO_RSSI_OFFSET_DBM    134         /* dBm = raw / 2 - 134, typical, not calibrated */
 #define RADIO_PH_PEND_INDEX      2U
 #define RADIO_PH_PACKET_RX       0x10U
+#define RADIO_SILENCE_LIMIT_MS   120000U     /* no packet this long: report the state, restart */
+#define RADIO_RESTART_PERIOD_MS  300000U     /* and again this often while the silence lasts */
+#define RADIO_LED_OFF_MS         50U         /* LD2 goes dark to show a restart */
+#define RADIO_STATS_PERIOD_MS    3600000U    /* the counters are printed this often */
 
 static volatile bool packet_interrupt;
 static bool receiving;
 static const radio_format_t *format;
+static uint32_t packet_count;
+static uint32_t last_packet_tick;
+static uint32_t last_check_tick;
+static bool restarted_in_silence;
+static uint32_t last_stats_tick;
+
+static struct {               /* since the reset */
+    uint32_t starts;          /* attempts to start the radio */
+    uint32_t bad_starts;      /* attempts that did not end in clean reception */
+    uint32_t silent;          /* restarts after silence */
+    uint32_t no_answer;       /* restarts because the chip did not answer */
+    uint32_t rx_failed;       /* restarts because reception could not be started again */
+} stats;
+
+static struct {               /* what the last start has found, printed as one line */
+    unsigned part, revision, state, error, command;
+} start_info;
+static radio_packet_t last_kind;
+static uint8_t packet_rssi;
 
 __weak const radio_format_t *radio_format(void)
 {
@@ -102,9 +132,32 @@ static void radio_reset(void)
 {
     radio_select(false);
     HAL_GPIO_WritePin(Radio_SDN_GPIO_Port, Radio_SDN_Pin, GPIO_PIN_SET);    /* off */
-    HAL_Delay(2);
+    HAL_Delay(20);
     HAL_GPIO_WritePin(Radio_SDN_GPIO_Port, Radio_SDN_Pin, GPIO_PIN_RESET);  /* on */
-    HAL_Delay(10);                                                          /* power-on reset */
+    HAL_Delay(20);                                                          /* power-on reset */
+    (void)radio_read_response(NULL, 0);                                     /* and wait for CTS */
+}
+
+/* The chip state (3 = READY, 8 = RX) and whether it has rejected a command */
+static bool radio_read_state(bool expect_rx)
+{
+    static const uint8_t get_state = RADIO_CMD_DEVICE_STATE;
+    static const uint8_t get_chip[] = {RADIO_CMD_GET_CHIP_STATUS, 0xFF};   /* keep the flags */
+    uint8_t state[2] = {0};
+    uint8_t chip[4] = {0};       /* pending, status, error code, rejected command */
+
+    if (!radio_send(&get_state, 1) || !radio_read_response(state, sizeof(state))
+        || !radio_send(get_chip, sizeof(get_chip)) || !radio_read_response(chip, sizeof(chip))) {
+        log_text("radio: state unknown, no answer");
+        return false;
+    }
+    start_info.state = state[0] & 0x0FU;
+    if (chip[2] != 0U || !expect_rx) {      /* do not let the second read hide an error of the first */
+        start_info.error = chip[2];
+        start_info.command = chip[3];
+    }
+    return chip[2] == 0U && (!expect_rx || start_info.state == RADIO_STATE_RX
+                             || start_info.state == RADIO_STATE_RX_TUNE);
 }
 
 static bool radio_check_part(void)
@@ -120,9 +173,12 @@ static bool radio_check_part(void)
 
     unsigned part = ((unsigned)info[1] << 8) | info[2];
 
-    snprintf(line, sizeof(line), "radio: part=%04X rev=%02X %s", part, info[0],
-             (part == RADIO_EXPECTED_PART) ? "OK" : "unexpected");
-    log_text(line);
+    start_info.part = part;
+    start_info.revision = info[0];
+    if (part != RADIO_EXPECTED_PART) {
+        snprintf(line, sizeof(line), "radio: unexpected part=%04X rev=%02X", part, info[0]);
+        log_text(line);
+    }
     return part == RADIO_EXPECTED_PART;
 }
 
@@ -161,6 +217,7 @@ static bool radio_set_packet_format(void)
     const uint8_t fields[]                   = {RADIO_CMD_SET_PROPERTY, 0x12, 8, 0x0D,
                                                 0x00, format->length, 0x00, 0x00,         /* field 1 */
                                                 0x00, 0x00, 0x00, 0x00};                 /* field 2 off */
+    static const uint8_t rssi_latch[]        = {RADIO_CMD_SET_PROPERTY, 0x20, 1, 0x4C, 0x02};  /* at sync */
     static const uint8_t interrupts[]        = {RADIO_CMD_SET_PROPERTY, 0x01, 2, 0x00,
                                                 0x01, RADIO_PH_PACKET_RX};
 
@@ -169,6 +226,7 @@ static bool radio_set_packet_format(void)
         && radio_command(no_crc, sizeof(no_crc))
         && radio_command(fixed_length, sizeof(fixed_length))
         && radio_command(fields, sizeof(fields))
+        && radio_command(rssi_latch, sizeof(rssi_latch))
         && radio_command(interrupts, sizeof(interrupts));
 }
 #endif
@@ -186,37 +244,138 @@ static bool radio_receive_start(void)
         && radio_command(start_rx, sizeof(start_rx));
 }
 
-void radio_start(void)
+uint32_t radio_packet_count(void)
 {
+    return packet_count;
+}
+
+uint32_t radio_silence_ms(void)
+{
+    return HAL_GetTick() - last_packet_tick;
+}
+
+void radio_mark(radio_packet_t kind)
+{
+    last_kind = kind;
+}
+
+radio_packet_t radio_last_kind(void)
+{
+    return last_kind;
+}
+
+int radio_packet_rssi_dbm(void)
+{
+    return packet_rssi / 2 - RADIO_RSSI_OFFSET_DBM;
+}
+
+/* RSSI latched at the sync word of the last packet */
+static void radio_read_rssi(void)
+{
+    static const uint8_t get_modem[] = {RADIO_CMD_GET_MODEM_STATUS, 0xFF};
+    uint8_t modem[4] = {0};      /* pending, status, current RSSI, latched RSSI */
+
+    packet_rssi = (radio_send(get_modem, sizeof(get_modem)) && radio_read_response(modem, sizeof(modem)))
+                ? modem[3] : 0U;
+}
+
+static void radio_print_line(const char *prefix)
+{
+    char line[160];
+
+    snprintf(line, sizeof(line), "%s up=%lus starts=%lu bad=%lu silent=%lu noanswer=%lu rxfail=%lu packets=%lu",
+             prefix, (unsigned long)(HAL_GetTick() / 1000U), (unsigned long)stats.starts,
+             (unsigned long)stats.bad_starts, (unsigned long)stats.silent, (unsigned long)stats.no_answer,
+             (unsigned long)stats.rx_failed, (unsigned long)packet_count);
+    log_text(line);
+}
+
+void radio_print_stats(void)
+{
+    radio_print_line("diag:");
+}
+
+/* What the chip is doing while nothing comes. State 8 = RX. */
+static void radio_report_silence(void)
+{
+    static const uint8_t get_state = RADIO_CMD_DEVICE_STATE;
+    static const uint8_t get_modem[] = {RADIO_CMD_GET_MODEM_STATUS, 0xFF};
+    static const uint8_t get_status[] = {RADIO_CMD_GET_INT_STATUS, 0xFF, 0xFF, 0xFF};
+    uint8_t state[2] = {0};
+    uint8_t modem[4] = {0};
+    uint8_t status[RADIO_INT_STATUS_LENGTH] = {0};
+    char line[96];
+    int irq_level = (HAL_GPIO_ReadPin(Radio_IRQ_GPIO_Port, Radio_IRQ_Pin) == GPIO_PIN_SET);
+    bool answered = radio_send(&get_state, 1) && radio_read_response(state, sizeof(state))
+                 && radio_send(get_modem, sizeof(get_modem)) && radio_read_response(modem, sizeof(modem))
+                 && radio_send(get_status, sizeof(get_status)) && radio_read_response(status, sizeof(status));
+
+    if (!answered) {
+        log_text("radio: silent, and the chip does not answer");
+        return;
+    }
+    snprintf(line, sizeof(line), "radio: silent %lus, state=%u rssi=%u irq=%d ph=%02X modem=%02X chip=%02X",
+             (unsigned long)(radio_silence_ms() / 1000U), state[0] & 0x0FU, modem[2], irq_level,
+             status[3], status[5], status[7]);
+    log_text(line);
+}
+
+/* one attempt, true = the chip is where it should be (or nothing to retry) */
+static bool radio_start_once(void)
+{
+    receiving = false;
     radio_reset();
 
 #if RADIO_HAS_CONFIG
     format = radio_format();
     if (!radio_load_config()) {
         log_text("radio: no answer while loading the configuration");
-        return;
+        return false;
     }
     if (!radio_check_part()) {
-        return;
+        return false;
     }
     if (format == NULL || format->length == 0U || format->length > RADIO_PACKET_MAX) {
         log_text("radio: no packet handler, receiver off");
-        return;
+        return true;
     }
-    receiving = radio_set_packet_format() && radio_receive_start();
-    log_text(receiving ? "radio: listening" : "radio: setup failed");
+    receiving = radio_set_packet_format();
+    bool accepted = radio_read_state(false);            /* before the start of reception clears the flags */
+    receiving = receiving && radio_receive_start();
+    bool in_rx = radio_read_state(true);
+    return receiving && accepted && in_rx;
 #else
     /* boot the main application, crystal oscillator, 30 000 000 Hz = 0x01C9C380 */
     static const uint8_t power_up[] = {RADIO_CMD_POWER_UP, 0x01, 0x00, 0x01, 0xC9, 0xC3, 0x80};
 
     if (!radio_command(power_up, sizeof(power_up))) {
         log_text("radio: no answer to POWER_UP");
-        return;
+        return true;
     }
     if (radio_check_part()) {
         log_text("radio: radio_config.h is missing, receiver off");
     }
+    return true;
 #endif
+}
+
+void radio_start(void)
+{
+    last_check_tick = HAL_GetTick();
+    for (uint32_t attempt = 1; attempt <= RADIO_START_ATTEMPTS; attempt++) {
+        stats.starts++;
+        if (radio_start_once()) {
+            break;
+        }
+        stats.bad_starts++;
+    }
+
+    char text[80];
+
+    snprintf(text, sizeof(text), "radio: %s part=%04X rev=%02X state=%u err=%02X cmd=%02X |",
+             receiving ? "listening" : "off", start_info.part, start_info.revision,
+             start_info.state, start_info.error, start_info.command);
+    radio_print_line(text);
 }
 
 void radio_service(void)
@@ -225,6 +384,23 @@ void radio_service(void)
     static const uint8_t read_fifo = RADIO_CMD_READ_RX_FIFO;
     uint8_t status[RADIO_INT_STATUS_LENGTH] = {0};
     uint8_t payload[RADIO_PACKET_MAX] = {0};
+
+    if (format != NULL && radio_silence_ms() >= RADIO_SILENCE_LIMIT_MS
+        && (HAL_GetTick() - last_check_tick)
+           >= (restarted_in_silence ? RADIO_RESTART_PERIOD_MS : RADIO_SILENCE_LIMIT_MS)) {
+        restarted_in_silence = true;
+        HAL_GPIO_WritePin(LD2_GPIO_Port, LD2_Pin, GPIO_PIN_RESET);   /* the main loop lights it again */
+        HAL_Delay(RADIO_LED_OFF_MS);
+        radio_report_silence();
+        stats.silent++;
+        radio_start();
+        return;
+    }
+
+    if ((HAL_GetTick() - last_stats_tick) >= RADIO_STATS_PERIOD_MS) {
+        last_stats_tick = HAL_GetTick();
+        radio_print_stats();
+    }
 
     /* the pin level is checked too, so a lost edge cannot stop the receiver */
     if (!receiving || (!packet_interrupt && HAL_GPIO_ReadPin(Radio_IRQ_GPIO_Port, Radio_IRQ_Pin) == GPIO_PIN_SET)) {
@@ -235,6 +411,7 @@ void radio_service(void)
     /* reading the status also releases the interrupt line */
     if (!radio_send(get_status, sizeof(get_status)) || !radio_read_response(status, sizeof(status))) {
         log_text("radio: no answer, restarting");
+        stats.no_answer++;
         radio_start();
         return;
     }
@@ -247,10 +424,17 @@ void radio_service(void)
     HAL_SPI_Receive(&hspi3, payload, format->length, RADIO_SPI_TIMEOUT_MS);
     radio_select(false);
 
+    radio_read_rssi();                   /* before the next reception clears it */
+
     if (!radio_receive_start()) {
         log_text("radio: restart of reception failed");
+        stats.rx_failed++;
         radio_start();
     }
+    packet_count++;
+    restarted_in_silence = false;
+    last_packet_tick = HAL_GetTick();
+    last_kind = RADIO_PACKET_BAD;
     format->handler(payload);
 }
 
